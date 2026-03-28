@@ -79,7 +79,7 @@
           {% for question in questions %}
           <div class="question-card">
             <p class="question-text">
-              <strong>{{ forloop.counter }}.</strong> {{ question.text }}
+              <strong>{{ forloop.counter }}.</strong> {{ question.question_text }}
             </p>
             <div class="option-tile" onclick="selectOption(this, 'q{{ question.id }}a')">
               <input
@@ -162,9 +162,12 @@
             warningAlert.textContent = data.warning;
             warningAlert.style.display = "block";
           }
-        });
+          else {
+        warningAlert.style.display = "none";
+      }
+        })    .catch(err => console.error("Warning fetch error", err));
     }
-    setInterval(checkWarnings, 5000);
+    setInterval(checkWarnings, 1500);
 
     // Prevent right-click
     document.addEventListener("contextmenu", (e) => e.preventDefault());

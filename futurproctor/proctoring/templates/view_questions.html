@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Questions - {{ exam.exam_name }}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="container mt-4">
+
+<h3>{{ exam.exam_name }} - Questions</h3>
+
+<a href="{% url 'admin_dashboard' %}" class="btn btn-secondary mb-3">
+    ⬅ Back
+</a>
+
+{% for q in questions %}
+<div class="card mb-3">
+    <div class="card-body">
+        <strong>{{ forloop.counter }}. {{ q.question_text }}</strong>
+        <ul>
+            <li>A. {{ q.option_a }}</li>
+            <li>B. {{ q.option_b }}</li>
+            <li>C. {{ q.option_c }}</li>
+            <li>D. {{ q.option_d }}</li>
+        </ul>
+        <span class="badge bg-success">
+            Correct: {{ q.correct_option }}
+        </span>
+    </div>
+</div>
+{% empty %}
+<p class="text-muted">No questions added yet.</p>
+{% endfor %}
+
+</body>
+</html>

@@ -2,103 +2,182 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin Dashboard - FuturProctor</title>
+    <title>Admin Dashboard - ProctoraAI</title>
+
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+
     <style>
-        .zoomable-image {
-            cursor: pointer;
-            transition: transform 0.2s;
+        body {
+            background-color: #f8f9fa;
         }
-        .zoomable-image:hover {
-            transform: scale(1.1);
+        .sidebar {
+            min-height: 100vh;
+            background: #f1f1f1;
+            padding: 20px;
+        }
+        .badge-ongoing {
+            background-color: #0dcaf0;
         }
     </style>
 </head>
 <body>
-    <!-- Navigation Panel -->
-    <nav class="navbar navbar-expand-lg navbar-dark bg-primary p-3">
-        <div class="container-fluid">
-            <a class="navbar-brand" href="#">AI-Based Online Exam Proctoring System</a>
-            <div class="d-flex ms-auto">
-                <a href="{% url 'home' %}" class="btn btn-outline-danger">Logout</a>
-            </div>
+
+<!-- Top Navbar -->
+<nav class="navbar navbar-dark bg-primary px-4">
+    <span class="navbar-brand mb-0 h4">ProctoraAI</span>
+    <a href="{% url 'home' %}" class="btn btn-outline-light">Logout</a>
+</nav>
+
+<div class="container-fluid">
+    <div class="row">
+
+        <!-- Sidebar -->
+        <div class="col-md-2 sidebar">
+            <h6>Dashboard</h6>
+            <a href="{% url 'create_exam' %}" class="btn btn-success w-100 mb-2">
+                Create Exam
+            </a>
         </div>
-    </nav>
 
-    <div class="container-fluid mt-4">
-        <div class="row">
-            <!-- Sidebar -->
-            <div class="col-md-2 bg-light py-4">
-                <ul class="nav flex-column">
-                    <li class="nav-item mb-2">
-                        <a class="nav-link text-dark" href="#">Dashboard</a>
-                    </li>
-                    <li class="nav-item mb-2">
-                        <a class="btn btn-primary" href="{% url 'add_question' %}">Add Question</a>
-                    </li>
-                </ul>
+        <!-- Main Content -->
+        <div class="col-md-10 p-4">
+
+            <!-- Students Section -->
+            <h4 class="mb-3">Examinees List</h4>
+
+            <input type="text" id="searchBar" class="form-control mb-3"
+                   placeholder="Search by name or email...">
+
+            <div class="table-responsive mb-5">
+                <table class="table table-striped table-hover">
+                    <thead class="table-dark">
+                        <tr>
+                            <th>Name</th>
+                            <th>Email</th>
+                            <th>Exam Name</th>
+                            <th>Score (%)</th>
+                            <th>Trust Score (%)</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for student in students %}
+                        <tr>
+                            <td>{{ student.name }}</td>
+                            <td>{{ student.email }}</td>
+                            <td>
+    {% if student.assigned_exam %}
+        {{ student.assigned_exam.exam_name }}
+    {% else %}
+        No Exam
+    {% endif %}
+</td>
+                          <td>
+    {% if student.assigned_exam and student.assigned_exam.percentage_score %}
+        {{ student.assigned_exam.percentage_score }}%
+    {% else %}
+        0%
+    {% endif %}
+</td>
+
+                            <td>{{ student.trust_score }}%</td>
+                            <td>
+                                <a href="{% url 'report_page' student.id %}"
+                                   class="btn btn-outline-primary btn-sm">
+                                   View Report
+                                </a>
+                                <a href="{% url 'edit_student' student.id %}"
+                                   class="btn btn-outline-warning btn-sm">
+                                   Edit
+                                </a>
+                                <a href="{% url 'delete_student' student.id %}"
+                                   class="btn btn-outline-danger btn-sm"
+                                   onclick="return confirm('Delete student?');">
+                                   Delete
+                                </a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
             </div>
 
-            <!-- Main Content -->
-            <div class="col-md-10">
-                <div class="container">
-                    <h2 class="mt-4">Examinees List</h2>
-                    <div class="input-group mb-3">
-                        <input type="text" id="searchBar" placeholder="Search by name or email..." class="form-control">
-                    </div>
-                    <div class="table-responsive">
-                        <table class="table table-striped table-hover">
-                            <thead class="table-dark">
-                                <tr>
-                                    <th>Name</th>
-                                    <th>Email</th>
-                                    <th>Exam Name</th>
-                                    <th>Score (%)</th>
-                                    <th>Trust Score (%)</th>
-                                    <th>Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for student in students %}
-                                <tr>
-                                    <td>{{ student.name }}</td>
-                                    <td>{{ student.email }}</td>
-                                    <td>{{ student.exams.first.exam_name|default:"No Exam" }}</td>
-                                    <td>{{ student.exams.first.percentage_score|default:"0" }}%</td>
-                                    <td>{{ student.trust_score|default:"100" }}%</td>
-                                    <td>
-                                        <a href="{% url 'report_page' student.id %}" class="btn btn-outline-primary btn-sm me-1">View Report</a>
-                                        <a href="#" class="btn btn-outline-warning btn-sm me-1">Edit</a>
-                                        <a href="#" class="btn btn-outline-danger btn-sm">Delete</a>
-                                    </td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
+            <!-- Exams Section -->
+            <h4 class="mb-3">Exams</h4>
+
+            <div class="table-responsive">
+                <table class="table table-bordered">
+                    <thead class="table-dark">
+                        <tr>
+                            <th>ID</th>
+                            <th>Exam Name</th>
+                            <th>Status</th>
+                            <th>Total Questions</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for exam in exams %}
+                        <tr>
+                            <td>{{ exam.id }}</td>
+                            <td>{{ exam.exam_name }}</td>
+                            <td>
+                                <span class="badge badge-ongoing">
+                                    {{ exam.status }}
+                                </span>
+                            </td>
+                            <td>{{ exam.questions.count }}</td>
+                            <td>
+
+                                <!-- ASSIGN -->
+                                <a href="{% url 'assign_exam' exam.id %}"
+                                   class="btn btn-warning btn-sm">
+                                   Assign
+                                </a>
+
+                                <!-- ADD QUESTION -->
+                                <a href="{% url 'add_question' %}?exam_id={{ exam.id }}"
+                                   class="btn btn-success btn-sm">
+                                   Add Question
+                                </a>
+
+                                <!-- VIEW -->
+                                <a href="{% url 'view_questions' exam.id %}"
+                                   class="btn btn-primary btn-sm">
+                                   View
+</a>
+
+                                <!-- DELETE -->
+                                <a href="{% url 'delete_exam' exam.id %}"
+                                   class="btn btn-danger btn-sm"
+                                   onclick="return confirm('Delete this exam?');">
+                                   Delete
+                                </a>
+
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
             </div>
+
         </div>
     </div>
+</div>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script>
-        // Search functionality
-        document.getElementById('searchBar').addEventListener('input', function () {
-            const searchText = this.value.toLowerCase();
-            const rows = document.querySelectorAll('tbody tr');
+<script>
+    document.getElementById("searchBar").addEventListener("keyup", function () {
+        let filter = this.value.toLowerCase();
+        let rows = document.querySelectorAll(".table-responsive:first-of-type tbody tr");
 
-            rows.forEach(row => {
-                const name = row.cells[0].textContent.toLowerCase();
-                const email = row.cells[1].textContent.toLowerCase();
-                if (name.includes(searchText) || email.includes(searchText)) {
-                    row.style.display = '';
-                } else {
-                    row.style.display = 'none';
-                }
-            });
+
+
+        rows.forEach(row => {
+            let text = row.innerText.toLowerCase();
+            row.style.display = text.includes(filter) ? "" : "none";
         });
-    </script>
+    });
+</script>
+
 </body>
 </html>

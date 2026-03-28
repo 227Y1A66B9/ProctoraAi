@@ -1,23 +1,37 @@
 from django.contrib import admin
-from django.utils.html import format_html
-from .models import Student, CheatingEvent, Exam, CheatingImage,CheatingAudio
-import base64
+from .models import Student, Exam, Question, CheatingEvent, CheatingImage, CheatingAudio
+
 
 @admin.register(Student)
 class StudentAdmin(admin.ModelAdmin):
-    list_display = ('name', 'email', 'timestamp', 'feedback', 'photo_tag')
+    list_display = ('name', 'email', 'assigned_exam', 'timestamp')
     search_fields = ('name', 'email')
-    list_filter = ('timestamp',)
+    list_filter = ('assigned_exam',)
 
-    def photo_tag(self, obj):
-        if obj.photo:
-            return format_html('<img src="{}" style="max-height: 100px; max-width: 100px;" alt="Photo">', obj.photo.url)
-        return "No Photo"
 
-    photo_tag.short_description = 'Photo'
+@admin.register(Exam)
+class ExamAdmin(admin.ModelAdmin):
+    list_display = ('exam_name', 'is_active', 'timestamp')
+    list_filter = ('is_active',)
+    search_fields = ('exam_name',)
 
-# Registering CheatingEvent and Exam models
-admin.site.register(CheatingEvent)
-admin.site.register(Exam)
-admin.site.register(CheatingImage)
-admin.site.register(CheatingAudio)
+
+@admin.register(Question)
+class QuestionAdmin(admin.ModelAdmin):
+    list_display = ('question_text', 'exam')
+    search_fields = ('question_text',)
+
+
+@admin.register(CheatingEvent)
+class CheatingEventAdmin(admin.ModelAdmin):
+    list_display = ('student', 'event_type', 'timestamp')
+
+
+@admin.register(CheatingImage)
+class CheatingImageAdmin(admin.ModelAdmin):
+    list_display = ('event', 'timestamp')
+
+
+@admin.register(CheatingAudio)
+class CheatingAudioAdmin(admin.ModelAdmin):
+    list_display = ('event', 'timestamp')

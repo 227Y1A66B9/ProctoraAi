@@ -1,8 +1,10 @@
 # Django Core Imports
+from django.conf import settings
 from django.shortcuts import render, redirect, get_object_or_404  # Rendering templates, redirecting, and fetching objects
 from django.http import JsonResponse, StreamingHttpResponse, HttpResponse, HttpResponseRedirect  # Handling HTTP responses
 from django.contrib import messages  # Displaying success/error messages
-from django.contrib.auth.decorators import login_required, user_passes_test  # Restricting views to logged-in users
+from django.contrib.auth.decorators import login_required, user_passes_test
+from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.models import User  # Accessing Django's built-in User model
 from django.contrib.auth.hashers import make_password  # Hashing passwords securely
 from django.contrib.auth import authenticate, login as auth_login  # Handling user authentication
@@ -10,12 +12,19 @@ from django.urls import reverse  # Generating dynamic URLs
 from django.views.decorators.csrf import csrf_exempt  # Disabling CSRF protection for certain views (Use cautiously)
 from django.utils.timezone import now  # Getting timezone-aware current time
 from django.core.files.base import ContentFile  # Handling in-memory file storage
+from django.contrib.messages import get_messages
+from .models import Exam
+from django.http import HttpResponse
+from django.db.models import Sum
+from .models import Student, CheatingEvent, CheatingImage, CheatingAudio
+from queue import Queue
+
 import cv2
 import io
 from PIL import Image
 
 # Models
-from .models import Student, Exam, CheatingEvent, CheatingImage, CheatingAudio  # Importing custom models
+from .models import Student, Exam,Question,CheatingEvent, CheatingImage, CheatingAudio  # Importing custom models
 
 # External Library Imports
 import os  # Operating system utilities (e.g., file handling)
@@ -54,6 +63,79 @@ def get_nepal_time():
     """
     return datetime.now(NEPAL_TZ)
 
+@staff_member_required(login_url='/admin_login/')
+def edit_student(request, student_id):
+    student = get_object_or_404(Student, id=student_id)
+
+    if request.method == "POST":
+        student.name = request.POST.get("name")
+        student.email = request.POST.get("email")
+        student.save()
+
+        messages.success(request, "Student updated successfully")
+        return redirect("admin_dashboard")
+
+    return render(request, "edit_student.html", {
+        "student": student
+    })
+
+
+@staff_member_required(login_url='/admin_login/')
+def delete_student(request, student_id):
+    student = get_object_or_404(Student, id=student_id)
+
+    # delete linked user → auto deletes student
+    student.user.delete()
+
+    messages.success(request, "Student deleted successfully")
+    return redirect("admin_dashboard")
+
+
+@staff_member_required(login_url='/admin_login/')
+def assign_exam(request, exam_id):
+    exam = get_object_or_404(Exam, id=exam_id)
+    students = Student.objects.all()
+
+    if request.method == "POST":
+        student_id = request.POST.get("student_id")
+        student = get_object_or_404(Student, id=student_id)
+
+        # ✅ assign exam
+        student.assigned_exam = exam
+        student.save()
+
+        # ✅ ACTIVATE EXAM
+        exam.is_active = True
+        exam.save()
+
+        messages.success(request, f"{exam.exam_name} assigned & activated")
+        return redirect("admin_dashboard")
+
+    return render(request, "assign_exam.html", {
+        "exam": exam,
+        "students": students
+    })
+
+
+@login_required
+def start_exam(request, exam_id):
+    # ❌ Block admin / non-students
+    if not hasattr(request.user, "student"):
+        return render(request, "access_denied.html")
+
+    student = request.user.student
+    exam = get_object_or_404(Exam, id=exam_id)
+
+    if not exam.is_active:
+        return render(request, "exam_not_active.html")
+
+    questions = exam.questions.all()
+
+    return render(request, "exam_db.html", {
+        "exam": exam,
+        "questions": questions,
+        "student": student
+    })
 
 # Home page view
 def home(request):
@@ -74,6 +156,10 @@ def registration(request):
     - Creating a new User and Student instance
     - Handling errors and displaying messages
     """
+
+    # ✅ STEP 2 FIX: clear ALL previous messages (admin leftovers)
+    list(get_messages(request))
+
     if request.method == 'POST':  # Check if form is submitted
         # Retrieve form data
         name = request.POST['name']
@@ -83,58 +169,59 @@ def registration(request):
         captured_photo = request.POST.get('photo_data')  # Base64 image data
 
         try:
-            # Decode the base64 image (photo_data comes in "data:image/png;base64,ENCODED_DATA")
+            # Decode the base64 image
             img_data = base64.b64decode(captured_photo.split(',')[1])
-            nparr = np.frombuffer(img_data, np.uint8)  # Convert to numpy array
-            image = cv2.imdecode(nparr, cv2.IMREAD_COLOR)  # Convert to OpenCV image
+            nparr = np.frombuffer(img_data, np.uint8)
+            image = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
 
-            # Extract face encoding from the image
-            face_encoding = get_face_encoding(image)  # Function should return a list or None
-            if face_encoding is None:  # No face detected
+            # Extract face encoding
+            face_encoding = get_face_encoding(image)
+            if face_encoding is None:
                 messages.error(request, "No face detected. Please try again.")
                 return redirect('registration')
+
         except Exception as e:
             messages.error(request, f"Error processing image: {e}")
             return redirect('registration')
 
-        # Check if the email is already registered
+        # Check if email already exists
         if User.objects.filter(email=email).exists():
             messages.error(request, "Email already exists.")
             return redirect('registration')
 
         try:
-            # Create a new User instance
+            # Create User
             user = User.objects.create(
-                username=email,  # Use email as username for uniqueness
+                username=email,
                 email=email,
-                first_name=name.split(' ')[0],  # Extract first name
-                last_name=' '.join(name.split(' ')[1:]) if ' ' in name else '',  # Extract last name if available
-                password=make_password(password),  # Hash password for security
+                first_name=name.split(' ')[0],
+                last_name=' '.join(name.split(' ')[1:]) if ' ' in name else '',
+                password=make_password(password),
             )
 
-            # Create a linked Student instance
+            # Create Student
             student = Student(
                 user=user,
                 name=name,
                 address=address,
                 email=email,
-                photo=ContentFile(img_data, name=f"{name}_photo.jpg"),  # Save the uploaded image
-                face_encoding=face_encoding.tolist(),  # Convert NumPy array to list
+                photo=ContentFile(img_data, name=f"{name}_photo.jpg"),
+                face_encoding=face_encoding.tolist(),
             )
             student.save()
 
-            # Store user session data
+            # Store session
             request.session['user_id'] = user.id
             request.session['user_name'] = user.first_name
 
             messages.success(request, "Registration successful!")
-            return redirect('login')  # Redirect to login page
+            return redirect('login')
+
         except Exception as e:
             messages.error(request, f"Error creating user: {e}")
             return redirect('registration')
 
-    return render(request, 'registration.html')  # Render the registration page
-
+    return render(request, 'registration.html')
 
 # Helper function to extract face encoding
 def get_face_encoding(image):
@@ -225,6 +312,50 @@ def login(request):
 
     # Render the login page for GET requests
     return render(request, "login.html")
+
+@csrf_exempt
+def admin_login(request):
+    """
+    Custom Admin Login
+    Allows only staff/superuser
+    Redirects to admin_dashboard
+    """
+    list(messages.get_messages(request))
+    if request.method == "POST":
+        username = request.POST.get("username")
+        password = request.POST.get("password")
+
+        user = authenticate(request, username=username, password=password)
+
+        if user and user.is_staff:
+            auth_login(request, user)
+            return redirect("admin_dashboard")
+
+        messages.error(request, "Invalid admin credentials")
+        return redirect("admin_login")
+
+    return render(request, "admin_login.html")
+
+@staff_member_required(login_url='/admin_login/')
+def create_exam(request):
+    if request.method == "POST":
+        exam_name = request.POST.get("exam_name")
+
+        if not exam_name:
+            messages.error(request, "Exam name is required")
+            return redirect("create_exam")
+
+        Exam.objects.create(
+            exam_name=exam_name,
+            status="ongoing"
+        )
+
+        messages.success(request, "Exam created successfully")
+        return redirect("admin_dashboard")
+
+    return render(request, "create_exam.html")
+
+
 
 # Logout View 
 def logout_view(request):
@@ -487,84 +618,127 @@ def save_cheating_event(frame, request, cheating_event, detected_objects=None, a
 ## Exam Page View
 @login_required
 def exam(request):
-    """Start the exam and initialize proctoring."""
-    try:
-        # Get the Student instance associated with the logged-in user
-        student = request.user.student
-    except Student.DoesNotExist:
-        # Handle the case where the user does not have a linked Student instance
-        return HttpResponse("Student profile not found. Please contact support.", status=404)
+    if not hasattr(request.user, "student"):
+        return HttpResponse("Access Denied", status=403)
 
-    # Get the tab switch count from the CheatingEvent model
-    violations = CheatingEvent.objects.filter(student=student).first()
-    tab_count = violations.tab_switch_count if violations else 0
+    student = request.user.student
+    exam = student.assigned_exam
 
-    # Load exam questions from the JSON file
-    try:
-        with open("D://Futurproctor//futurproctor//proctoring//dummy_data//ai.json") as file:
-            data = json.load(file)
-        questions = data.get("questions", [])
-    except FileNotFoundError:
-        return HttpResponse("Error: Questions file not found!", status=404)
-    except json.JSONDecodeError:
-        return HttpResponse("Error: Failed to parse the questions file!", status=400)
+    if not exam:
+        return HttpResponse("No exam assigned", status=404)
 
-    # Start background processing threads for video and audio monitoring
-    global stop_event
-    stop_event.clear()  # Reset the stop event flag
-    threading.Thread(target=background_processing, args=(request,), daemon=True).start()
-    threading.Thread(target=process_audio, args=(request,), daemon=True).start()
+    if not exam.is_active:
+        return HttpResponse("Exam is not active", status=403)
 
-    # Render the exam template with questions and tab count
-    return render(request, 'exam.html', {
-        'questions': questions,
-        'warning': warning,
-        'tab_count': tab_count,
+    questions = exam.questions.all()
+    if not questions.exists():
+        return HttpResponse("No questions added for this exam", status=404)
+
+    # 🔥 VERY IMPORTANT: RESET FLAGS
+    global stop_event, warning
+    stop_event.clear()
+    warning = None
+
+    # 🔥 START VIDEO PROCTORING
+    threading.Thread(
+        target=background_processing,
+        args=(request,),
+        daemon=True
+    ).start()
+
+    # 🔥 START AUDIO PROCTORING
+    threading.Thread(
+        target=process_audio,
+        args=(request,),
+        daemon=True
+    ).start()
+    warning = "🚨 PROCTORING ACTIVE TEST"
+    return render(request, "exam.html", {
+        "exam": exam,
+        "questions": questions,
+        "tab_count": 0
     })
+
+
+
+@staff_member_required(login_url='/admin_login/')
+def view_questions(request, exam_id):
+    exam = get_object_or_404(Exam, id=exam_id)
+    questions = exam.questions.all()
+
+    return render(request, 'view_questions.html', {
+        'exam': exam,
+        'questions': questions
+    })
+
 
 # Submit exam
 @login_required
 def submit_exam(request):
-    if request.method == 'POST':
-        # Stop the background threads
-        global stop_event
-        stop_event.set()
-        user = request.user
+    if request.method != "POST":
+        return HttpResponse("Invalid request method.", status=400)
 
-        # Load questions from ai.json
-        try:
-            with open('D:\\Futurproctor\\futurproctor\\proctoring\\dummy_data\\ai.json', 'r') as file:
-                data = json.load(file)
-        except FileNotFoundError:
-            return HttpResponse("Error: Questions file not found!", status=404)
-        except json.JSONDecodeError:
-            return HttpResponse("Error: Failed to parse the questions file!", status=400)
+    # stop background threads
+    global stop_event
+    stop_event.set()
 
-        questions = data.get('questions', [])
-        total_questions = len(questions)
-        correct_answers = 0
+    user = request.user
 
-        # Check answers
-        for question in questions:
-            question_id = question['id']
-            user_answer = request.POST.get(f'answer_{question_id}')
-            if user_answer == question['correct_answer']:
-                correct_answers += 1
+    # ensure student exists
+    if not hasattr(user, "student"):
+        return HttpResponse("Student profile not found.", status=404)
 
-        # Save exam result
-        exam = Exam(
-            student=user.student,
-            total_questions=total_questions,
-            correct_answers=correct_answers,
-            timestamp=timezone.now()
+    student = user.student
+    exam = student.assigned_exam
+
+    if not exam:
+        return HttpResponse("No exam assigned.", status=404)
+
+    # load questions from JSON
+    try:
+        json_path = os.path.join(
+            settings.BASE_DIR,
+            "proctoring",
+            "dummy_data",
+            "ai.json"
         )
-        exam.save()
 
-        # Redirect to success page
-        messages.success(request, 'You have successfully completed the exam!')
-        return redirect('exam_submission_success')
+        with open(json_path, "r", encoding="utf-8") as file:
+            data = json.load(file)
 
-    return HttpResponse("Invalid request method.", status=400)
+        questions = data.get("questions", [])
+
+    except Exception as e:
+        return HttpResponse(f"Error loading questions: {e}", status=500)
+
+    total_questions = len(questions)
+    correct_answers = 0
+
+    # evaluate answers
+    for question in questions:
+        qid = question["id"]
+        user_answer = request.POST.get(f"answer_{qid}")
+        if user_answer == question["correct_answer"]:
+            correct_answers += 1
+
+    # save results in assigned exam
+    exam.total_questions = total_questions
+    exam.correct_answers = correct_answers
+
+    if total_questions > 0:
+        exam.percentage_score = round(
+            (correct_answers / total_questions) * 100, 2
+        )
+    else:
+        exam.percentage_score = 0
+
+    exam.status = "completed"
+    exam.save()
+
+    messages.success(request, "Exam submitted successfully!")
+    return redirect("exam_submission_success")
+
+
 
 # Tab switch tracking
 stop_event = threading.Event()
@@ -641,23 +815,33 @@ def exam_submission_success(request):
 @login_required
 def result(request):
     user = request.user
-    try:
-        exam = Exam.objects.filter(student=user.student).latest('timestamp')
-    except Exam.DoesNotExist:
-        return HttpResponse("No exam found for this user", status=404)
 
-    total_questions = exam.total_questions
-    correct_answers = exam.correct_answers
-    percentage = (correct_answers / total_questions) * 100
+    # ✅ Ensure user has a Student profile
+    if not hasattr(user, "student"):
+        return HttpResponse("Student profile not found.", status=404)
+
+    # ✅ Get assigned exam
+    exam = user.student.assigned_exam
+    if not exam:
+        return HttpResponse("No exam assigned to this student.", status=404)
+
+    # ✅ Safety checks
+    total_questions = exam.total_questions or 0
+    correct_answers = exam.correct_answers or 0
+
+    if total_questions == 0:
+        percentage = 0
+    else:
+        percentage = (correct_answers / total_questions) * 100
 
     context = {
-        'user_name': user.username,
-        'score': correct_answers,
-        'total_questions': total_questions,
-        'percentage': round(percentage, 2),
+        "user_name": user.username,
+        "score": correct_answers,
+        "total_questions": total_questions,
+        "percentage": round(percentage, 2),
     }
 
-    return render(request, 'result.html', context)
+    return render(request, "result.html", context)
 
 
 
@@ -693,29 +877,28 @@ def logout(request):
 from django.shortcuts import render, get_object_or_404
 from django.db.models import Count, Sum
 from django.contrib.admin.views.decorators import staff_member_required
-from .models import Student, Exam, CheatingEvent, CheatingImage, CheatingAudio
-@staff_member_required(login_url='/admin/login/')
+from .models import Student, Exam, Question, CheatingEvent, CheatingImage, CheatingAudio
+@staff_member_required(login_url='/admin_login/')
 def admin_dashboard(request):
-    # Fetch students with counts for exams and cheating events
     students = Student.objects.annotate(
-        exam_count=Count('exams'),
         cheating_event_count=Count('cheating_events')
-    ).prefetch_related('exams', 'cheating_events')
-    
-    # Calculate trust score and exam scores for each student
+    ).select_related('assigned_exam')
+
+    exams = Exam.objects.all().order_by('-timestamp')
+
     for student in students:
-        # Example: Trust score decreases 10 points per cheating event (with a floor of 0)
         student.trust_score = max(0, 100 - (student.cheating_event_count * 10))
-        
-        for exam in student.exams.all():
-            if exam.total_questions and exam.total_questions > 0 and exam.percentage_score is None:
-                exam.percentage_score = calculate_exam_score(exam)
-                exam.save()
-    
-    context = {
+
+        exam = student.assigned_exam
+        if exam and exam.total_questions and exam.percentage_score is None:
+            exam.percentage_score = calculate_exam_score(exam)
+            exam.save()
+
+    return render(request, 'admin_dashboard.html', {
         'students': students,
-    }
-    return render(request, 'admin_dashboard.html', context)
+        'exams': exams
+    })
+
 
 ## exam score
 def calculate_exam_score(exam):
@@ -745,48 +928,82 @@ def get_detected_objects_string(cheating_events):
 
 ### Report view
 def report_page(request, student_id):
+    # 1️⃣ Get student
     student = get_object_or_404(Student, id=student_id)
-    exam = student.exams.first()  # Or however you want to choose the exam
+
+    # 2️⃣ Get assigned exam (NEW MODEL LOGIC)
+    exam = student.assigned_exam
+
+    # 3️⃣ Fetch cheating events
     cheating_events = CheatingEvent.objects.filter(student=student)
 
-    # Aggregate detected objects as a list
-    detected_objects_list = get_detected_objects_string(cheating_events)
-    detected_objects_str = ", ".join(detected_objects_list) if detected_objects_list else "No objects detected"
+    # 4️⃣ Safe defaults if exam NOT assigned
+    if exam:
+        correct_answers = exam.correct_answers or 0
+        total_questions = exam.total_questions or 0
+    else:
+        correct_answers = 0
+        total_questions = 0
 
-    # Sum up tab switch count from events
-    total_tab_switch_count = cheating_events.aggregate(total=Sum('tab_switch_count'))['total'] or 0
+    # 5️⃣ Calculate tab switch count
+    total_tab_switch_count = cheating_events.aggregate(
+        total=Sum("tab_switch_count")
+    )["total"] or 0
 
-    # Audio files: if you're using a FileField, Django automatically converts the stored file path
-    # into a URL via the `.url` attribute once media is configured correctly.
-    cheating_audios = CheatingAudio.objects.filter(event__student=student)
-    audio_urls = [audio.audio.url for audio in cheating_audios if audio.audio]
+    # 6️⃣ Aggregate detected objects safely
+    detected_objects = set()
+    for event in cheating_events:
+        if isinstance(event.detected_objects, list):
+            detected_objects.update(event.detected_objects)
 
+    detected_objects_str = (
+        ", ".join(detected_objects) if detected_objects else "No objects detected"
+    )
+
+    # 7️⃣ Collect cheating images
+    cheating_images = [
+        {
+            "url": img.image.url,
+            "event_type": img.event.event_type,
+            "timestamp": img.timestamp,
+        }
+        for img in CheatingImage.objects.filter(event__student=student)
+    ]
+
+    # 8️⃣ Collect cheating audio files
+    audio_urls = [
+        audio.audio.url
+        for audio in CheatingAudio.objects.filter(event__student=student)
+        if audio.audio
+    ]
+
+    # 9️⃣ Determine cheating status
+    cheating_status = cheating_events.exists()
+
+    # 🔟 Final context
     context = {
-        'student': student,
-        'exam': exam,
-        'detected_objects': detected_objects_str,
-        'total_tab_switch_count': total_tab_switch_count,
-        # You can also add correct answer attempt and total questions:
-        'correct_answers': exam.correct_answers,
-        'total_questions': exam.total_questions,
-        'cheating_status': any(
-            event.event_type in ['object_detected', 'multiple_faces_detected', 'tab_switch']
-            for event in cheating_events
-        ),
-        'cheating_images': [
-            {
-                'url': img.image.url,
-                'event_type': img.event.event_type,
-                'timestamp': img.timestamp
-            }
-            for img in CheatingImage.objects.filter(event__student=student)
-        ],
-        'audio_urls': audio_urls,
-        'cheating_events': cheating_events,  # if you need to list them
+        "student": student,
+        "exam": exam,
+        "correct_answers": correct_answers,
+        "total_questions": total_questions,
+        "detected_objects": detected_objects_str,
+        "total_tab_switch_count": total_tab_switch_count,
+        "cheating_status": cheating_status,
+        "cheating_images": cheating_images,
+        "audio_urls": audio_urls,
+        "cheating_events": cheating_events,
     }
-    return render(request, 'report_page.html', context)
 
+    return render(request, "report_page.html", context)
 
+@staff_member_required(login_url='/admin_login/')
+def delete_exam(request, exam_id):
+    """
+    Deletes an exam created by admin
+    """
+    exam = get_object_or_404(Exam, id=exam_id)
+    exam.delete()
+    return redirect('admin_dashboard')
 
 
 from django.template.loader import get_template
@@ -796,7 +1013,7 @@ from xhtml2pdf import pisa
 def download_report(request, student_id):
     # Retrieve student and related data
     student = get_object_or_404(Student, id=student_id)
-    exam = student.exams.first()  # Adjust as necessary
+    exam = student.assigned_exam  # Adjust as necessary
     cheating_events = CheatingEvent.objects.filter(student=student)
     
     # Process detected objects (assuming you have a helper function)
@@ -852,6 +1069,31 @@ def download_report(request, student_id):
     
     return response
 
-
+@staff_member_required(login_url='/admin_login/')
 def add_question(request):
-    return render(request, 'add_question.html')  # Ensure you have this template
+    exam_id = request.GET.get('exam_id')
+
+    if not exam_id:
+        messages.error(request, "No exam selected.")
+        return redirect('admin_dashboard')
+
+    exam = get_object_or_404(Exam, id=exam_id)
+
+    if request.method == "POST":
+        Question.objects.create(
+            exam=exam,
+            question_text=request.POST.get("question"),
+            option_a=request.POST.get("option1"),
+            option_b=request.POST.get("option2"),
+            option_c=request.POST.get("option3"),
+            option_d=request.POST.get("option4"),
+            correct_option=request.POST.get("correct_answer")
+        )
+
+        messages.success(request, "Question added successfully!")
+        return redirect(f"/admin_dashboard/add_question/?exam_id={exam.id}")
+
+    return render(request, 'add_question.html', {
+        'exam': exam
+    })
+
